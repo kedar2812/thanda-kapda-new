@@ -14,6 +14,12 @@ export function moneyShort(n: number | null | undefined): string {
   return (v < 0 ? '−₹' : '₹') + inrWhole.format(Math.abs(v))
 }
 
+/** ₹2,550 for whole rupees, ₹14,406.78 otherwise — dense tables. */
+export function moneyAuto(n: number | null | undefined): string {
+  const v = Math.round((n ?? 0) * 100) / 100
+  return Number.isInteger(v) ? moneyShort(v) : money(v)
+}
+
 export function qty(n: number | null | undefined): string {
   const v = n ?? 0
   return (v < 0 ? '−' : '') + qtyFmt.format(Math.abs(v))

@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { ArrowRightLeft, Boxes, SlidersHorizontal } from 'lucide-react'
 import { Page } from '@/components/Layout'
-import { Sheet } from '@/components/Sheet'
+import { Sheet, useIsDesktop } from '@/components/Sheet'
+import { DataTable, ExcelButton, Panel, QuickAdd, downloadSheet, muted, useDeleteRow } from '@/components/desk'
 import { DeleteButton, Editor, ExportButton, FormError, MasterSelect, downloadCsv } from '@/components/common'
 import {
   Button, DateInput, Empty, Field, FormGrid, Group, Loading, Notice, NumberInput, Row, Segmented, Select, TextArea, cx,
@@ -30,6 +31,31 @@ export default function Stock() {
   const [adjust, setAdjust] = useState<StockAdjustment | 'new' | null>(null)
   const [transfer, setTransfer] = useState<StockTransfer | 'new' | null>(null)
   const [cell, setCell] = useState<{ design: number; location: number } | null>(null)
+  const desktop = useIsDesktop()
+
+  if (desktop) {
+    return (
+      <Page title="Inventory" subtitle="Stock of each design at each location. A sale takes from the location chosen on it; an internal transfer moves stock from one location to another." wide>
+        <QuickAdd
+          title="Add / correct stock"
+          submitLabel="Save stock"
+          note={<>Choose <b>Add</b> when fresh stock arrives: it adds to what’s already there. Choose <b>Set count to</b> to fix a mistake: it replaces the figure with the number you type.</>}
+        >
+          {(done) => <AdjustmentForm adj={null} open onDone={done} />}
+        </QuickAdd>
+        <QuickAdd title="Internal transfer between locations" submitLabel="Transfer">
+          {(done) => <TransferForm tr={null} open onDone={done} />}
+        </QuickAdd>
+        <Panel title="Current stock (design × location)">
+          <StockTable onCell={(design, location) => setCell({ design, location })} bare />
+        </Panel>
+        <DeskHistory onAdjust={setAdjust} onTransfer={setTransfer} />
+        <Editor item={adjust} render={(a, open) => <AdjustmentForm adj={a} open={open} onDone={() => setAdjust(null)} />} />
+        <Editor item={transfer} render={(t, open) => <TransferForm tr={t} open={open} onDone={() => setTransfer(null)} />} />
+        <CellHistory cell={cell} onClose={() => setCell(null)} />
+      </Page>
+    )
+  }
 
   return (
     <Page
@@ -68,7 +94,7 @@ export default function Stock() {
   )
 }
 
-function StockTable({ onCell }: { onCell: (design: number, location: number) => void }) {
+function StockTable({ onCell, bare }: { onCell: (design: number, location: number) => void; bare?: boolean }) {
   const names = useNames()
   const { data, isLoading } = useReport<StockGrid>('stock')
   const at = useStockLookup()
@@ -100,11 +126,15 @@ function StockTable({ onCell }: { onCell: (design: number, location: number) => 
 
   return (
     <>
-      <div className="mb-2 flex items-center justify-between px-1">
-        <p className="text-[0.8125rem] text-label-2">Pieces of each design at each place. Tap a number to see its history.</p>
-        <ExportButton onClick={exportCsv} />
+      <div className={cx('mb-2 flex items-center justify-between', !bare && 'px-1')}>
+        <p className="text-[0.8125rem] text-label-2">Pieces of each design at each place. {bare ? 'Click' : 'Tap'} a number to see its history.</p>
+        {bare ? (
+          <ExcelButton onClick={() => downloadSheet('Stock', ['Design', ...locations.map((l) => l.name), 'Total'], [...designs.map((d) => [d.name, ...locations.map((l) => at(d.id, l.id)), rowTotal(d.id)]), ['Total', ...locations.map((l) => colTotal(l.id)), grand]])} />
+        ) : (
+          <ExportButton onClick={exportCsv} />
+        )}
       </div>
-      <div className="mb-7 overflow-hidden rounded-2xl bg-surface shadow-card">
+      <div className={bare ? 'overflow-hidden' : 'mb-7 overflow-hidden rounded-2xl bg-surface shadow-card'}>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-[0.875rem]">
             <thead>
@@ -145,6 +175,54 @@ function StockTable({ onCell }: { onCell: (design: number, location: number) => 
         </div>
       </div>
     </>
+  )
+}
+
+function DeskHistory({ onAdjust, onTransfer }: { onAdjust: (a: StockAdjustment) => void; onTransfer: (t: StockTransfer) => void }) {
+  const names = useNames()
+  const { data: adjustments } = useList<StockAdjustment>('stock_adjustments')
+  const { data: transfers } = useList<StockTransfer>('stock_transfers')
+  const delAdj = useDeleteRow('stock_adjustments', 'adjustment')
+  const delMove = useDeleteRow('stock_transfers', 'move')
+  const change = (a: StockAdjustment) => (a.mode === 'set' ? `Set to ${qty(a.quantity)}` : `${a.mode === 'add' ? '+' : '−'}${qty(a.quantity)}`)
+  return (
+    <div className="grid items-start gap-x-6 2xl:grid-cols-2">
+      <Panel title="Stock added / corrected">
+        <div className="max-h-[32rem] overflow-y-auto thin-scrollbar">
+          <DataTable
+            rows={adjustments ?? []}
+            empty={<p className="py-6 text-center text-label-2">Nothing yet.</p>}
+            cols={[
+              { label: 'Date', cell: (a) => a.date, className: 'num whitespace-nowrap' },
+              { label: 'Design', cell: (a) => names.name('designs', a.design_id) },
+              { label: 'Location', cell: (a) => names.name('locations', a.location_id) },
+              { label: 'Change', align: 'right', cell: (a) => <span className={a.mode === 'remove' ? 'text-red' : a.mode === 'add' ? 'text-green' : ''}>{change(a)}</span>, className: 'num whitespace-nowrap' },
+              { label: 'Reason', cell: (a) => muted([a.reason, a.note].filter(Boolean).join(' · ')), className: 'min-w-[9rem]' },
+            ]}
+            onEdit={onAdjust}
+            onDelete={(a) => delAdj.run(a.id, `${names.name('designs', a.design_id)} at ${names.name('locations', a.location_id)}: ${change(a)}`, 'The stock figure changes straight away.')}
+          />
+        </div>
+      </Panel>
+      <Panel title="Internal transfers">
+        <div className="max-h-[32rem] overflow-y-auto thin-scrollbar">
+          <DataTable
+            rows={transfers ?? []}
+            empty={<p className="py-6 text-center text-label-2">No stock moved yet.</p>}
+            cols={[
+              { label: 'Date', cell: (t) => t.date, className: 'num whitespace-nowrap' },
+              { label: 'Design', cell: (t) => names.name('designs', t.design_id) },
+              { label: 'From', cell: (t) => names.name('locations', t.from_location_id) },
+              { label: 'To', cell: (t) => names.name('locations', t.to_location_id) },
+              { label: 'Qty', align: 'right', cell: (t) => qty(t.quantity), className: 'num' },
+              { label: 'Note', cell: (t) => muted(t.note), className: 'min-w-[8rem]' },
+            ]}
+            onEdit={onTransfer}
+            onDelete={(t) => delMove.run(t.id, `${qty(t.quantity)} ${names.name('designs', t.design_id)} from ${names.name('locations', t.from_location_id)}`, 'The stock goes back where it came from.')}
+          />
+        </div>
+      </Panel>
+    </div>
   )
 }
 

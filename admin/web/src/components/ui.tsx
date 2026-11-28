@@ -4,6 +4,14 @@ import { AlertTriangle, Check, ChevronRight, Search, X } from 'lucide-react'
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
+/**
+ * Set when a form renders as an always-open "Add …" panel on the page (the
+ * computer layout) instead of in a sheet. Form parts read it to lay out across.
+ */
+export interface InlineForm { title: string; submitLabel: string; note?: ReactNode }
+export const InlineFormCtx = createContext<InlineForm | null>(null)
+export const useInlineForm = () => useContext(InlineFormCtx)
+
 /** Apple's default: critically damped, ~0.35s response. */
 export const spring = { type: 'spring', bounce: 0, duration: 0.35 } as const
 export const springBouncy = { type: 'spring', bounce: 0.18, duration: 0.4 } as const
@@ -160,8 +168,9 @@ export function StatGrid({ children, className }: { children: ReactNode; classNa
 
 export function Segmented<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[]; className?: string }) {
   const id = useId()
+  const inline = useInlineForm()
   return (
-    <div role="tablist" className={cx('relative flex rounded-[0.625rem] bg-fill p-0.5', className)}>
+    <div role="tablist" className={cx('relative flex rounded-[0.625rem] bg-fill p-0.5', inline && 'max-w-md', className)}>
       {options.map((o) => {
         const active = o.value === value
         return (
@@ -213,6 +222,7 @@ export function SearchField({ value, onChange, placeholder = 'Search' }: { value
 // ---------------------------------------------------------------- form fields
 
 export function Field({ label, required, hint, children, className }: { label: string; required?: boolean; hint?: ReactNode; children: ReactNode; className?: string }) {
+  if (useInlineForm()) hint = undefined
   return (
     <label className={cx('block', className)}>
       <span className="mb-1.5 flex items-baseline gap-1 px-1 text-[0.8125rem] font-medium text-label-2">
@@ -233,7 +243,8 @@ export function TextInput(props: ComponentProps<'input'>) {
 }
 
 export function TextArea(props: ComponentProps<'textarea'>) {
-  return <textarea rows={2} {...props} className={cx(inputCls, 'h-auto min-h-12 py-3 leading-snug', props.className)} />
+  const inline = useInlineForm()
+  return <textarea rows={inline ? 1 : 2} {...props} className={cx(inputCls, 'h-auto min-h-12 py-3 leading-snug', props.className)} />
 }
 
 /** Opens the numeric keypad on phones. Keeps the raw string so typing "12." works. */
@@ -262,7 +273,7 @@ export function DateInput(props: ComponentProps<'input'>) {
   return <input type="date" {...props} className={cx(inputCls, 'num appearance-none', props.className)} />
 }
 
-export function Select({ value, onChange, children, placeholder = 'Choose…', ...rest }: Omit<ComponentProps<'select'>, 'onChange'> & { onChange: (v: string) => void; placeholder?: string }) {
+export function Select({ value, onChange, children, placeholder = 'Choose…', noEmpty, ...rest }: Omit<ComponentProps<'select'>, 'onChange'> & { onChange: (v: string) => void; placeholder?: string; /** Always has a value, so no "Choose…" row. */ noEmpty?: boolean }) {
   return (
     <div className="relative">
       <select
@@ -271,7 +282,7 @@ export function Select({ value, onChange, children, placeholder = 'Choose…', .
         onChange={(e) => onChange(e.target.value)}
         className={cx(inputCls, 'appearance-none pr-9', (value === '' || value == null) && 'text-label-3')}
       >
-        <option value="">{placeholder}</option>
+        {!noEmpty && <option value="">{placeholder}</option>}
         {children}
       </select>
       <ChevronRight className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 rotate-90 text-label-3" strokeWidth={2.5} />
@@ -280,7 +291,8 @@ export function Select({ value, onChange, children, placeholder = 'Choose…', .
 }
 
 export function FormGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{children}</div>
+  const inline = useInlineForm()
+  return <div className={inline ? 'grid grid-cols-2 items-end gap-x-3 gap-y-4 lg:grid-cols-4 xl:grid-cols-6' : 'grid grid-cols-1 gap-4 sm:grid-cols-2'}>{children}</div>
 }
 
 export function Notice({ tone = 'orange', children }: { tone?: 'orange' | 'red' | 'accent'; children: ReactNode }) {

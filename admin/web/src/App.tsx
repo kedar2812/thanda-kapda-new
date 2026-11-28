@@ -89,6 +89,7 @@ function Authed() {
           <Route path="amazon" element={<Lazy><Amazon /></Lazy>} />
           <Route path="samples" element={<Lazy><Samples /></Lazy>} />
           <Route path="gst" element={<Lazy><Gst /></Lazy>} />
+          <Route path="gst/:tab" element={<Lazy><Gst /></Lazy>} />
           <Route path="todos" element={<Lazy><Todos /></Lazy>} />
           <Route path="activity" element={<Lazy><ActivityPage /></Lazy>} />
           <Route path="settings" element={<Lazy><Settings /></Lazy>} />

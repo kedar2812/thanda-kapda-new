@@ -2,12 +2,13 @@ import { useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { FileUp, Package, Wallet } from 'lucide-react'
 import { Page } from '@/components/Layout'
-import { Sheet } from '@/components/Sheet'
+import { Sheet, useIsDesktop } from '@/components/Sheet'
+import { DataTable, ExcelButton, FilterSelect, Panel, QuickAdd, dash, downloadSheet, muted, useDeleteRow } from '@/components/desk'
 import { AddButton, DateRangePicker, DeleteButton, Editor, ExportButton, FormError, MasterSelect, Toolbar, downloadCsv, matches, useDateRange } from '@/components/common'
 import { Badge, Button, DateInput, Empty, Field, FormGrid, Group, IconButton, Loading, Notice, NumberInput, Row, SearchField, Segmented, Stat, StatGrid, TextArea, TextInput, useToast } from '@/components/ui'
 import { post } from '@/lib/api'
 import { useList, useNames } from '@/lib/data'
-import { date, money, month, plural, qty, todayISO } from '@/lib/format'
+import { date, money, moneyAuto, month, plural, qty, todayISO } from '@/lib/format'
 import { num, toValues, useRecordForm } from '@/lib/form'
 import type { AmazonOrder, AmazonSettlement } from '@/lib/types'
 import { byMonth } from './Sales'
@@ -22,6 +23,22 @@ export default function Amazon() {
   const [order, setOrder] = useState<AmazonOrder | 'new' | null>(null)
   const [payout, setPayout] = useState<AmazonSettlement | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
+  const desktop = useIsDesktop()
+
+  if (desktop) {
+    return (
+      <Page
+        title="Amazon Orders"
+        wide
+        toolbar={<Segmented<Tab> value={tab} onChange={setTab} options={[{ value: 'orders', label: 'Orders' }, { value: 'payouts', label: 'Payouts' }]} className="w-64" />}
+      >
+        {tab === 'orders' ? <DeskOrders onOpen={setOrder} onImport={() => setImporting(true)} /> : <DeskPayouts onOpen={setPayout} />}
+        <Editor item={order} render={(o, open) => <OrderForm order={o} open={open} onDone={() => setOrder(null)} />} />
+        <Editor item={payout} render={(p, open) => <PayoutForm payout={p} open={open} onDone={() => setPayout(null)} />} />
+        <ImportSheet open={importing} onClose={() => setImporting(false)} />
+      </Page>
+    )
+  }
 
   return (
     <Page
@@ -45,6 +62,127 @@ export default function Amazon() {
       <Editor item={payout} render={(p, open) => <PayoutForm payout={p} open={open} onDone={() => setPayout(null)} />} />
       <ImportSheet open={importing} onClose={() => setImporting(false)} />
     </Page>
+  )
+}
+
+const statusLabel = (s: AmazonOrder['status']) => (s === 'Shipment' ? 'Shipped' : s === 'Cancel' ? 'Cancelled' : 'Refunded')
+
+function DeskOrders({ onOpen, onImport }: { onOpen: (o: AmazonOrder) => void; onImport: () => void }) {
+  const { data, isLoading } = useList<AmazonOrder>('amazon_orders')
+  const names = useNames()
+  const [q, setQ] = useState('')
+  const [status, setStatus] = useState<StatusFilter>('all')
+  const range = useDateRange()
+  const del = useDeleteRow('amazon_orders', 'order')
+
+  const all = data ?? []
+  const shown = useMemo(
+    () => (data ?? []).filter((o) => range.inRange(o.date) && (status === 'all' || o.status === status) && matches(q, o.order_id, o.customer, o.city, o.invoice_no, o.gstin, names.name('designs', o.design_id))),
+    [data, q, status, range, names],
+  )
+  const shipped = all.filter((o) => o.status === 'Shipment')
+  const refunded = all.filter((o) => o.status === 'Refund')
+  const shownShipped = shown.filter((o) => o.status === 'Shipment')
+  const sum = (list: AmazonOrder[], k: 'invoice_amount' | 'tax') => list.reduce((a, o) => a + o[k], 0)
+  const header = ['Date', 'Order ID', 'Invoice no.', 'Customer GSTIN', 'Customer', 'City', 'Status', 'Design', 'Location', 'Quantity', 'Taxable value', 'Total tax', 'Invoice amount']
+  const rows = () => shown.map((o) => [o.date, o.order_id, o.invoice_no, o.gstin, o.customer, o.city, statusLabel(o.status), names.name('designs', o.design_id), names.name('locations', o.location_id), o.quantity, o.taxable, o.tax, o.invoice_amount])
+
+  return (
+    <>
+      <StatGrid>
+        <Stat label="Total orders" value={qty(all.length)} />
+        <Stat label="Shipped" value={qty(shipped.length)} />
+        <Stat label="Net revenue" value={moneyAuto(sum(shipped, 'invoice_amount') - sum(refunded, 'invoice_amount'))} tone="green" />
+        <Stat label="Total tax (GST)" value={moneyAuto(sum(shipped, 'tax') - sum(refunded, 'tax'))} />
+      </StatGrid>
+      <QuickAdd
+        title="Add an Amazon order"
+        submitLabel="Add order"
+        note={<>A <b>shipped</b> order with design, location and quantity takes stock. <b>Cancelled</b> and <b>refunded</b> orders don’t, and a shipped order changed to one of them gives its stock back.</>}
+      >
+        {(done) => <OrderForm order={null} open onDone={done} />}
+      </QuickAdd>
+      <Panel
+        title="All Amazon orders"
+        toolbar={
+          <>
+            <div className="w-64"><SearchField value={q} onChange={setQ} placeholder="Search customer / order id…" /></div>
+            <FilterSelect label="Status" value={status} onChange={(x) => setStatus(x as StatusFilter)}>
+              <option value="all">All statuses</option>
+              <option value="Shipment">Shipped</option>
+              <option value="Cancel">Cancelled</option>
+              <option value="Refund">Refunded</option>
+            </FilterSelect>
+            <DateRangePicker state={range} />
+            <Button size="sm" variant="tinted" icon={<FileUp className="size-4" strokeWidth={2.2} />} onClick={onImport}>Import report</Button>
+            <ExcelButton onClick={() => downloadSheet('Amazon orders', header, rows())} />
+          </>
+        }
+      >
+        {isLoading ? <Loading /> : (
+          <DataTable
+            rows={shown}
+            empty={<Empty icon={<Package className="size-7" />} title={all.length ? 'No orders match' : 'No Amazon orders yet'} body={all.length ? 'Try a different search or filter.' : 'Add orders above one by one, or import Amazon’s report file.'} />}
+            rowClass={(o) => (o.status === 'Cancel' ? 'text-label-2' : undefined)}
+            cols={[
+              { label: 'Date', cell: (o) => o.date, className: 'num whitespace-nowrap' },
+              { label: 'Order ID', cell: (o) => muted(o.order_id), className: 'num min-w-[8.5rem]' },
+              { label: 'Invoice', cell: (o) => muted(o.invoice_no), className: 'num whitespace-nowrap' },
+              { label: 'GST No.', cell: (o) => <span title={o.gstin ?? undefined}>{muted(o.gstin)}</span>, className: 'num max-w-[7rem] truncate' },
+              { label: 'Customer', cell: (o) => <span className="font-medium">{o.customer}</span>, className: 'min-w-[8rem]' },
+              { label: 'City', cell: (o) => o.city },
+              { label: 'Status', cell: (o) => <Badge tone={statusTone[o.status]}>{statusLabel(o.status)}</Badge>, className: 'whitespace-nowrap' },
+              { label: 'Design', cell: (o) => (o.design_id ? names.name('designs', o.design_id) : dash) },
+              { label: 'Location', cell: (o) => (o.location_id ? names.name('locations', o.location_id) : dash) },
+              { label: 'Qty', align: 'right', cell: (o) => qty(o.quantity), className: 'num', total: qty(shownShipped.reduce((a, o) => a + o.quantity, 0)) },
+              { label: 'Amount', align: 'right', cell: (o) => <span className={o.status === 'Shipment' ? 'text-green' : ''}>{moneyAuto(o.invoice_amount)}</span>, className: 'num whitespace-nowrap', total: moneyAuto(sum(shownShipped, 'invoice_amount')) },
+            ]}
+            onEdit={onOpen}
+            onDelete={(o) => del.run(o.id, `Order ${o.order_id}`, 'Any stock it took goes back, and its GST sales line goes too.')}
+          />
+        )}
+        {shown.length > 0 && <p className="mt-3 text-[0.8125rem] text-label-2">Totals count shipped orders only.</p>}
+      </Panel>
+    </>
+  )
+}
+
+function DeskPayouts({ onOpen }: { onOpen: (p: AmazonSettlement) => void }) {
+  const { data, isLoading } = useList<AmazonSettlement>('amazon_settlements')
+  const names = useNames()
+  const del = useDeleteRow('amazon_settlements', 'payout')
+  const list = data ?? []
+  const total = list.reduce((a, p) => a + p.amount, 0)
+  const fees = list.reduce((a, p) => a + p.fees, 0)
+  const header = ['Date', 'Received into', 'Amount', 'Amazon fees', 'Reference', 'Note']
+  return (
+    <>
+      <StatGrid className="lg:grid-cols-2">
+        <Stat label="Received from Amazon" value={moneyAuto(total)} tone="green" />
+        <Stat label="Amazon fees" value={moneyAuto(fees)} />
+      </StatGrid>
+      <QuickAdd title="Add a payout" submitLabel="Add payout" note="Amazon pays out in batches. Each payout adds the money to an account, and its fees count against profit.">
+        {(done) => <PayoutForm payout={null} open onDone={done} />}
+      </QuickAdd>
+      <Panel title="All payouts" action={<ExcelButton onClick={() => downloadSheet('Amazon payouts', header, list.map((p) => [p.date, names.name('accounts', p.account_id), p.amount, p.fees, p.reference, p.note]))} />}>
+        {isLoading ? <Loading /> : (
+          <DataTable
+            rows={list}
+            empty={<Empty icon={<Wallet className="size-7" />} title="No payouts yet" body="Add one above each time Amazon sends money." />}
+            cols={[
+              { label: 'Date', cell: (p) => p.date, className: 'num whitespace-nowrap' },
+              { label: 'Received into', cell: (p) => names.name('accounts', p.account_id) },
+              { label: 'Amount', align: 'right', cell: (p) => <span className="text-green">{moneyAuto(p.amount)}</span>, className: 'num whitespace-nowrap', total: moneyAuto(total) },
+              { label: 'Amazon fees', align: 'right', cell: (p) => moneyAuto(p.fees), className: 'num whitespace-nowrap', total: moneyAuto(fees) },
+              { label: 'Reference', cell: (p) => muted(p.reference), className: 'num', total: '' },
+              { label: 'Note', cell: (p) => muted(p.note), className: 'min-w-[10rem]', total: '' },
+            ]}
+            onEdit={onOpen}
+            onDelete={(p) => del.run(p.id, `${moneyAuto(p.amount)} into ${names.name('accounts', p.account_id)}`, 'The money comes off that account’s balance.')}
+          />
+        )}
+      </Panel>
+    </>
   )
 }
 
@@ -159,7 +297,7 @@ function OrderForm({ order, open, onDone }: { order: AmazonOrder | null; open: b
           <MasterSelect table="locations" label="Shipped from" value={v.location_id} onChange={(x) => f.set('location_id', x)} />
           <Field label="Quantity"><NumberInput decimal={false} value={v.quantity} onChange={(x) => f.set('quantity', x)} placeholder="0" /></Field>
           <Field label="Invoice no."><TextInput value={v.invoice_no} onChange={(e) => f.set('invoice_no', e.target.value)} /></Field>
-          <Field label="Customer GSTIN" hint="Only for business buyers."><TextInput value={v.gstin} onChange={(e) => f.set('gstin', e.target.value.toUpperCase())} placeholder="Optional" className="num uppercase" maxLength={15} /></Field>
+          <Field label="Customer GSTIN" hint="Only for business buyers."><TextInput value={v.gstin} onChange={(e) => f.set('gstin', e.target.value.toUpperCase())} placeholder="Optional" className="num" maxLength={15} /></Field>
           <Field label="Taxable value"><NumberInput prefix="₹" value={v.taxable} onChange={(x) => setTaxable('taxable', x)} placeholder="0.00" /></Field>
           <Field label="Total tax"><NumberInput prefix="₹" value={v.tax} onChange={(x) => setTaxable('tax', x)} placeholder="0.00" /></Field>
           <Field label="Invoice amount" hint="Fills in from taxable value + tax; you can change it."><NumberInput prefix="₹" value={v.invoice_amount} onChange={(x) => f.set('invoice_amount', x)} placeholder="0.00" /></Field>

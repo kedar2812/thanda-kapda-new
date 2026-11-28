@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { ArrowRightLeft, PlusCircle, Wallet } from 'lucide-react'
 import { Page } from '@/components/Layout'
-import { Sheet } from '@/components/Sheet'
+import { Sheet, useIsDesktop } from '@/components/Sheet'
+import { DataTable, ExcelButton, Panel, QuickAdd, downloadSheet, muted, useDeleteRow } from '@/components/desk'
 import { DeleteButton, Editor, ExportButton, FormError, MasterSelect, downloadCsv } from '@/components/common'
-import { Button, DateInput, Empty, Field, FormGrid, Group, Loading, NumberInput, Row, Segmented, Select, TextArea } from '@/components/ui'
+import { Badge, Button, DateInput, Empty, Field, FormGrid, Group, Loading, NumberInput, Row, Segmented, Select, Stat, TextArea, cx } from '@/components/ui'
 import { useList, useNames, useReport } from '@/lib/data'
-import { date, money, todayISO } from '@/lib/format'
+import { date, money, moneyAuto, todayISO } from '@/lib/format'
 import { toValues, useRecordForm } from '@/lib/form'
 import type { AccountEntry, AccountTransfer, Balances, StatementLine } from '@/lib/types'
 
@@ -25,6 +26,18 @@ export default function Money() {
   const [entry, setEntry] = useState<AccountEntry | 'new' | null>(null)
   const [transfer, setTransfer] = useState<AccountTransfer | 'new' | null>(null)
   const [account, setAccount] = useState<number | null>(null)
+  const desktop = useIsDesktop()
+
+  if (desktop) {
+    return (
+      <Page title="Balance — money on hand" subtitle="Money we have now, per account. Expenses take money out of an account; payments received on sales put it in." wide>
+        <DeskMoney onAccount={setAccount} onEntry={setEntry} onTransfer={setTransfer} />
+        <Editor item={entry} render={(e, open) => <EntryForm entry={e} open={open} onDone={() => setEntry(null)} />} />
+        <Editor item={transfer} render={(t, open) => <TransferForm tr={t} open={open} onDone={() => setTransfer(null)} />} />
+        <Statement account={account} onClose={() => setAccount(null)} />
+      </Page>
+    )
+  }
 
   return (
     <Page
@@ -60,6 +73,93 @@ export default function Money() {
       <Editor item={transfer} render={(t, open) => <TransferForm tr={t} open={open} onDone={() => setTransfer(null)} />} />
       <Statement account={account} onClose={() => setAccount(null)} />
     </Page>
+  )
+}
+
+function DeskMoney({ onAccount, onEntry, onTransfer }: { onAccount: (id: number) => void; onEntry: (e: AccountEntry) => void; onTransfer: (t: AccountTransfer | 'new') => void }) {
+  const names = useNames()
+  const { data, isLoading } = useReport<Balances>('balances')
+  const { data: entries } = useList<AccountEntry>('account_entries')
+  const { data: transfers } = useList<AccountTransfer>('account_transfers')
+  const delEntry = useDeleteRow('account_entries', 'adjustment')
+  const delTransfer = useDeleteRow('account_transfers', 'transfer')
+  if (isLoading || !data) return <Loading />
+
+  const rows = data.accounts
+    .map((a) => ({ ...a, id: a.account_id, account: names.masters.accounts.find((m) => m.id === a.account_id) }))
+    .filter((a) => a.account && (!a.account.archived || Math.abs(a.balance) > 0.004))
+  const sum = (k: 'money_in' | 'money_out' | 'adjustments') => rows.reduce((s, a) => s + a[k], 0)
+  const tone = (v: number) => (v < 0 ? 'text-red' : '')
+
+  return (
+    <>
+      <div className="mb-7 grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
+        <Stat label="Total money on hand" value={moneyAuto(data.total)} tone={data.total < 0 ? 'red' : 'green'} />
+        {rows.map((a) => (
+          <Stat key={a.account_id} label={a.account!.name} value={moneyAuto(a.balance)} tone={a.balance < 0 ? 'red' : 'green'} onClick={() => onAccount(a.account_id)} />
+        ))}
+      </div>
+
+      <QuickAdd title="Set opening balance / manual adjustment" submitLabel="Add">
+        {(done) => <EntryForm entry={null} open onDone={done} />}
+      </QuickAdd>
+
+      <Panel
+        title="Account balances"
+        action={<ExcelButton onClick={() => downloadSheet('Account balances', ['Account', 'Money in', 'Money out', 'Adjustments', 'Balance'], rows.map((a) => [a.account!.name, a.money_in, a.money_out, a.adjustments, a.balance]))} />}
+      >
+        <DataTable
+          rows={rows}
+          cols={[
+            { label: 'Account', cell: (a) => <button type="button" className="font-medium text-left hover:underline" onClick={() => onAccount(a.account_id)}>{a.account!.name}</button>, className: 'min-w-[12rem]' },
+            { label: 'Money in (sales received, payouts)', align: 'right', cell: (a) => <span className="text-green">{moneyAuto(a.money_in)}</span>, className: 'num whitespace-nowrap', total: moneyAuto(sum('money_in')) },
+            { label: 'Money out (expenses)', align: 'right', cell: (a) => moneyAuto(a.money_out), className: 'num whitespace-nowrap', total: moneyAuto(sum('money_out')) },
+            { label: 'Adjustments & transfers', align: 'right', cell: (a) => <span className={tone(a.adjustments)}>{moneyAuto(a.adjustments)}</span>, className: 'num whitespace-nowrap', total: moneyAuto(sum('adjustments')) },
+            { label: 'Balance', align: 'right', cell: (a) => <span className={cx('font-semibold', tone(a.balance))}>{moneyAuto(a.balance)}</span>, className: 'num whitespace-nowrap', total: moneyAuto(data.total) },
+          ]}
+          actions={(a) => (
+            <button type="button" onClick={() => onAccount(a.account_id)} className="pressable h-7 rounded-lg border border-accent/40 px-2.5 text-[0.75rem] font-semibold text-accent hover:bg-accent-soft">
+              Statement
+            </button>
+          )}
+        />
+      </Panel>
+
+      <Panel title="Manual adjustments history">
+        <DataTable
+          rows={entries ?? []}
+          empty={<p className="py-6 text-center text-label-2">No adjustments yet. Start with each account’s opening balance above.</p>}
+          cols={[
+            { label: 'Date', cell: (e) => e.date, className: 'num whitespace-nowrap' },
+            { label: 'Account', cell: (e) => names.name('accounts', e.account_id), className: 'min-w-[10rem]' },
+            { label: 'Type', cell: (e) => <><Badge tone={e.direction === 'in' ? 'green' : 'red'}>{e.direction === 'in' ? 'In' : 'Out'}</Badge> <span className="text-label-2">{kindLabel(e.kind)}</span></>, className: 'whitespace-nowrap' },
+            { label: 'Amount', align: 'right', cell: (e) => <span className={e.direction === 'in' ? 'text-green' : 'text-red'}>{e.direction === 'in' ? '+' : '−'}{moneyAuto(e.amount)}</span>, className: 'num whitespace-nowrap' },
+            { label: 'Note', cell: (e) => muted(e.note), className: 'min-w-[12rem]' },
+          ]}
+          onEdit={onEntry}
+          onDelete={(e) => delEntry.run(e.id, `${names.name('accounts', e.account_id)} · ${e.direction === 'in' ? '+' : '−'}${moneyAuto(e.amount)}`, 'The account balance changes straight away.')}
+        />
+      </Panel>
+
+      <Panel
+        title="Transfers between accounts"
+        action={<Button size="sm" variant="tinted" icon={<ArrowRightLeft className="size-3.5" strokeWidth={2.6} />} onClick={() => onTransfer('new')}>Transfer money</Button>}
+      >
+        <DataTable
+          rows={transfers ?? []}
+          empty={<p className="py-6 text-center text-label-2">No transfers yet, e.g. cash deposited into the bank.</p>}
+          cols={[
+            { label: 'Date', cell: (t) => t.date, className: 'num whitespace-nowrap' },
+            { label: 'From', cell: (t) => names.name('accounts', t.from_account_id) },
+            { label: 'To', cell: (t) => names.name('accounts', t.to_account_id) },
+            { label: 'Amount', align: 'right', cell: (t) => moneyAuto(t.amount), className: 'num whitespace-nowrap' },
+            { label: 'Note', cell: (t) => muted(t.note), className: 'min-w-[12rem]' },
+          ]}
+          onEdit={onTransfer}
+          onDelete={(t) => delTransfer.run(t.id, `${moneyAuto(t.amount)} from ${names.name('accounts', t.from_account_id)} to ${names.name('accounts', t.to_account_id)}`, 'Both balances change straight away.')}
+        />
+      </Panel>
+    </>
   )
 }
 

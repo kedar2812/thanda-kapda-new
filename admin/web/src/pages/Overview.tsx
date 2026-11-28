@@ -42,7 +42,7 @@ export default function Overview() {
   const offerRestore = isOwner && (empty || backup.busy)
 
   return (
-    <Page title="Overview" subtitle={`${greeting()}${firstName ? `, ${firstName}` : ''}.`} toolbar={<DateRangePicker state={range} />}>
+    <Page title="Dashboard" subtitle={`${greeting()}${firstName ? `, ${firstName}` : ''}.`} toolbar={<DateRangePicker state={range} />} wide>
       {isOwner && backup.sheet}
       {isLoading || !d ? (
         <Loading />

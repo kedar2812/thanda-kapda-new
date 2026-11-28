@@ -1,36 +1,45 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
 import { AnimatePresence, motion } from 'motion/react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
-  Activity, BarChart3, Boxes, ChevronRight, Clock, Gift, House, LayoutGrid, ListTodo, Package, PenLine, Receipt, ReceiptIndianRupee, Settings, ShoppingBag, Wallet, type LucideIcon,
+  Activity, BarChart3, Boxes, ChevronRight, Clock, FileSpreadsheet, Gift, House, LayoutGrid, ListTodo, LogOut, Moon, Package, PenLine, Receipt, ReceiptIndianRupee, Settings, ShoppingBag, Sun, Wallet, type LucideIcon,
 } from 'lucide-react'
-import { useBoot, useSyncState } from '@/lib/data'
-import { cx, Group } from './ui'
+import { post, put } from '@/lib/api'
+import { useBoot, useNames, useSyncState } from '@/lib/data'
+import { everythingWorkbook } from '@/lib/exportAll'
+import { todayISO } from '@/lib/format'
+import { applyTheme, type ThemePref } from '@/lib/theme'
+import { downloadBlob } from './common'
+import { cx, Group, useToast } from './ui'
 
-interface NavItem { to: string; label: string; icon: LucideIcon; hint?: string; /** Starts a labelled group in the sidebar. */ group?: string }
+interface NavItem { to: string; label: string; icon: LucideIcon; hint?: string; /** Starts a new group (a divider in the top bar). */ group?: string }
 
+// Same names and order as the old dashboard's tabs, so nothing has to be relearnt.
 export const NAV: NavItem[] = [
-  { to: '/', label: 'Overview', icon: House },
+  { to: '/', label: 'Dashboard', icon: House },
   { to: '/sales', label: 'Sales', icon: ShoppingBag, hint: 'Direct sales and payments' },
-  { to: '/receivables', label: 'Money owed to us', icon: Clock, hint: 'Who owes us, and for how long' },
-  { to: '/stock', label: 'Stock', icon: Boxes, hint: 'Stock of each design at each place' },
-  { to: '/money', label: 'Money', icon: Wallet, hint: 'Account balances and transfers' },
-  { to: '/expenses', label: 'Expenses', icon: Receipt, hint: 'Everything we spend' },
-  { to: '/amazon', label: 'Amazon', icon: Package, hint: 'Orders and payouts' },
   { to: '/samples', label: 'Samples', icon: Gift, hint: 'Free wipes given to cafés' },
-  { to: '/gst', label: 'GST', icon: ReceiptIndianRupee, hint: 'Purchase and sales registers' },
+  { to: '/receivables', label: 'Ageing', icon: Clock, hint: 'Who owes us, and for how long' },
+  { to: '/expenses', label: 'Expenses', icon: Receipt, hint: 'Everything we spend' },
+  { to: '/amazon', label: 'Amazon Orders', icon: Package, hint: 'Orders and payouts' },
+  { to: '/gst/purchases', label: 'GST Purchase', icon: ReceiptIndianRupee, hint: 'GST paid on purchases' },
+  { to: '/gst/sales', label: 'GST Sales', icon: ReceiptIndianRupee, hint: 'GST charged on sales, and the monthly summary' },
+  { to: '/money', label: 'Balance', icon: Wallet, hint: 'Money on hand in each account' },
+  { to: '/stock', label: 'Inventory', icon: Boxes, hint: 'Stock of each design at each place' },
+  { to: '/todos', label: 'To-do', icon: ListTodo, hint: 'Shared tasks and reminders' },
+  { to: '/activity', label: 'Audit trail', icon: Activity, hint: 'Who changed what, and when' },
+  { to: '/settings', label: 'Settings', icon: Settings, hint: 'Lists, team, theme, backup' },
   { to: '/website', label: 'Website', icon: PenLine, hint: 'Edit words and photos on thandakapda.co', group: 'Website' },
   { to: '/analytics', label: 'Visitors', icon: BarChart3, hint: 'Who visits the website and what they do' },
-  { to: '/todos', label: 'To-do', icon: ListTodo, hint: 'Shared tasks and reminders', group: 'Team' },
-  { to: '/activity', label: 'Activity', icon: Activity, hint: 'Who changed what, and when' },
-  { to: '/settings', label: 'Settings', icon: Settings, hint: 'Lists, team, theme, backup' },
 ]
 
+const navItem = (to: string) => NAV.find((n) => n.to === to)!
 const TABS: NavItem[] = [
-  NAV[0],
-  NAV[1],
-  NAV[3],
-  NAV[4],
+  navItem('/'),
+  navItem('/sales'),
+  navItem('/stock'),
+  navItem('/money'),
   { to: '/more', label: 'More', icon: LayoutGrid },
 ]
 
@@ -52,44 +61,89 @@ export function SyncBadge({ compact }: { compact?: boolean }) {
   )
 }
 
-function Sidebar() {
+/**
+ * Computers: the old dashboard's header, a title and quick buttons, then every
+ * screen as a tab, so tables get the full width. Phones use the tab bar below.
+ */
+function TopBar() {
   const { data } = useBoot()
+  const names = useNames()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [exporting, setExporting] = useState(false)
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark')
+
+  async function excel() {
+    setExporting(true)
+    try {
+      downloadBlob(await everythingWorkbook(names), `thanda-kapda-${todayISO()}.xlsx`)
+      toast('Excel file downloaded')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Export failed', 'error')
+    } finally {
+      setExporting(false)
+    }
+  }
+  function toggleTheme() {
+    const next: ThemePref = dark ? 'light' : 'dark'
+    applyTheme(next)
+    setDark(!dark)
+    put('me', { theme: next }).then(() => qc.invalidateQueries({ queryKey: ['bootstrap'] })).catch(() => {})
+  }
+  async function signOut() {
+    await post('auth/logout').catch(() => {})
+    qc.clear()
+    window.location.href = '/'
+  }
+
+  const quick = 'pressable inline-flex h-8 items-center gap-1.5 rounded-lg border border-separator px-3 text-[0.8125rem] font-medium text-label hover:bg-fill disabled:opacity-50'
   return (
-    <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-separator px-3 py-5 md:flex">
-      <div className="mb-6 flex items-center gap-2.5 px-2">
-        <img src="/logo-mark.png" alt="" className="size-9 rounded-xl bg-surface object-contain p-1 shadow-card" />
-        <div className="leading-tight">
-          <div className="text-[0.9375rem] font-semibold">Thanda Kapda</div>
-          <div className="text-[0.75rem] text-label-2">Business dashboard</div>
+    <header className="hidden border-b border-separator bg-surface md:block">
+      <div className="flex items-center justify-between gap-4 px-8 pt-4 pb-3">
+        <NavLink to="/" className="flex items-center gap-2.5">
+          <img src="/logo-mark.png" alt="" className="size-8 rounded-lg object-contain dark:invert" />
+          <span className="text-[1.125rem] font-semibold">
+            Thanda Kapda <span className="text-accent">Business Manager</span>
+          </span>
+        </NavLink>
+        <div className="flex items-center gap-2">
+          <SyncBadge />
+          <span className="mx-1 text-[0.8125rem] text-label-2">{data?.user.name}</span>
+          <button type="button" className={quick} onClick={toggleTheme}>
+            {dark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+            {dark ? 'Light' : 'Dark'}
+          </button>
+          <button type="button" className={quick} onClick={excel} disabled={exporting}>
+            <FileSpreadsheet className="size-3.5" />
+            {exporting ? 'Preparing…' : 'Export all to Excel'}
+          </button>
+          <button type="button" className={quick} onClick={signOut}>
+            <LogOut className="size-3.5" />
+            Sign out
+          </button>
         </div>
       </div>
-      <nav className="thin-scrollbar -mr-2 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pr-1">
+      <nav className="flex flex-wrap items-center gap-0.5 px-6 pb-3" aria-label="Main">
         {NAV.map((n) => (
           <Fragment key={n.to}>
-          {n.group && <div className="mt-4 mb-1 px-2.5 text-[0.6875rem] font-semibold uppercase tracking-[0.06em] text-label-3">{n.group}</div>}
-          <NavLink
-            to={n.to}
-            end={n.to === '/'}
-            className={({ isActive }) =>
-              cx(
-                'pressable flex items-center gap-2.5 rounded-[0.625rem] px-2.5 py-2 text-[0.9375rem]',
-                isActive ? 'bg-accent-soft font-semibold text-accent' : 'text-label hover:bg-fill',
-              )
-            }
-          >
-            <n.icon className="size-[1.125rem]" strokeWidth={2} />
-            {n.label}
-          </NavLink>
+            {n.group && <span className="mx-2 h-5 w-px bg-separator" aria-hidden />}
+            <NavLink
+              to={n.to}
+              end={n.to === '/'}
+              title={n.hint}
+              className={({ isActive }) =>
+                cx(
+                  'pressable rounded-[0.625rem] px-3 py-1.5 text-[0.875rem] whitespace-nowrap',
+                  isActive ? 'bg-accent font-semibold text-on-accent' : 'text-label-2 hover:bg-fill hover:text-label',
+                )
+              }
+            >
+              {n.label}
+            </NavLink>
           </Fragment>
         ))}
       </nav>
-      <div className="mt-4 flex items-center justify-between rounded-xl px-2.5 py-2">
-        <div className="min-w-0">
-          <div className="truncate text-[0.8125rem] font-medium">{data?.user.name}</div>
-          <SyncBadge />
-        </div>
-      </div>
-    </aside>
+    </header>
   )
 }
 
@@ -119,9 +173,9 @@ export function Shell() {
     window.scrollTo(0, 0)
   }, [pathname])
   return (
-    <div className="flex min-h-dvh">
-      <Sidebar />
-      <main className="min-w-0 flex-1 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-10">
+    <div className="min-h-dvh">
+      <TopBar />
+      <main className="min-w-0 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-10">
         <Outlet />
       </main>
       <TabBar />
@@ -152,7 +206,7 @@ export function Page({ title, subtitle, actions, toolbar, children, back, wide }
           condensed ? 'chrome border-b border-separator' : 'border-b border-transparent',
         )}
       >
-        <div className="flex h-12 items-center justify-between gap-2 px-3 md:h-14 md:px-8">
+        <div className="flex h-12 items-center justify-between gap-2 px-3 md:h-10 md:px-8">
           <div className="flex min-w-0 items-center gap-1">
             {back}
             <div className="md:hidden">

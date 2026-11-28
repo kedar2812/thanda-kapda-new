@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Plus, ShoppingBag, Trash2 } from 'lucide-react'
 import { Page } from '@/components/Layout'
-import { Sheet } from '@/components/Sheet'
+import { Sheet, useIsDesktop } from '@/components/Sheet'
 import {
   AddButton, DateRangePicker, DeleteButton, Editor, ExportButton, FormError, MasterSelect, Toolbar, downloadCsv, matches, useDateRange,
 } from '@/components/common'
@@ -13,6 +13,8 @@ import { date, money, month, qty } from '@/lib/format'
 import { num, toValues, useRecordForm } from '@/lib/form'
 import type { Sale, StockGrid } from '@/lib/types'
 import { todayISO } from '@/lib/format'
+import { ExcelButton, FilterSelect, Panel, downloadSheet } from '@/components/desk'
+import { QuickAddSale, SalesTable } from './SalesDesktop'
 
 type Filter = 'all' | 'unpaid' | 'paid'
 
@@ -42,6 +44,7 @@ export default function SalesPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const range = useDateRange()
   const [editing, setEditing] = useState<Sale | 'new' | null>(null)
+  const desktop = useIsDesktop()
 
   const shown = useMemo(
     () =>
@@ -63,12 +66,44 @@ export default function SalesPage() {
     [shown],
   )
 
-  const exportCsv = () =>
-    downloadCsv(
-      'sales.csv',
-      ['Date', 'Invoice no.', 'Customer', 'Customer GSTIN', 'Design', 'Location', 'Quantity', 'Price per piece', 'Freight', 'Before GST', 'GST %', 'GST', 'Total', 'Received', 'Balance due', 'Status', 'Handled by', 'Notes'],
-      shown.map((s) => [s.date, s.invoice_no, s.party, s.gstin, names.name('designs', s.design_id), names.name('locations', s.location_id), s.quantity, s.price, s.freight, s.subtotal, s.gst_rate, s.gst, s.total, s.received, s.balance, s.status, names.name('people', s.person_id), s.notes]),
+  const header = ['Date', 'Invoice no.', 'Customer', 'Customer GSTIN', 'Design', 'Location', 'Quantity', 'Price per piece', 'Freight', 'Before GST', 'GST %', 'GST', 'Total', 'Received', 'Last received on', 'Balance due', 'Status', 'Handled by', 'Notes']
+  const rows = () =>
+    shown.map((s) => [
+      s.date, s.invoice_no, s.party, s.gstin, names.name('designs', s.design_id), names.name('locations', s.location_id), s.quantity, s.price, s.freight, s.subtotal, s.gst_rate, s.gst, s.total, s.received,
+      s.payments.reduce((a, p) => (p.date > a ? p.date : a), ''), s.balance, s.status, names.name('people', s.person_id), s.notes,
+    ])
+  const exportCsv = () => downloadCsv('sales.csv', header, rows())
+  const exportXlsx = () => downloadSheet('Sales', header, rows())
+
+  if (desktop) {
+    return (
+      <Page title="Sales" wide>
+        <QuickAddSale />
+        <Panel
+          title="All sales"
+          toolbar={
+            <>
+              <div className="w-64"><SearchField value={q} onChange={setQ} placeholder="Search party / design…" /></div>
+              <FilterSelect label="Which sales" value={filter} onChange={(x) => setFilter(x as Filter)}>
+                <option value="all">All sales</option>
+                <option value="unpaid">Unpaid only</option>
+                <option value="paid">Paid only</option>
+              </FilterSelect>
+              <DateRangePicker state={range} />
+              <ExcelButton onClick={exportXlsx} />
+            </>
+          }
+        >
+          <SalesTable
+            sales={isLoading ? [] : shown}
+            onEdit={setEditing}
+            empty={isLoading ? <Loading /> : <Empty icon={<ShoppingBag className="size-7" />} title={sales?.length ? 'No sales match' : 'No sales yet'} body={sales?.length ? 'Try a different search or filter.' : 'Add your first sale above. Stock and money update automatically.'} />}
+          />
+        </Panel>
+        <SaleSheet sale={editing} onClose={() => setEditing(null)} />
+      </Page>
     )
+  }
 
   return (
     <Page
@@ -220,7 +255,7 @@ function SaleForm({ sale, open, onDone }: { sale: Sale | null; open: boolean; on
                 <TextInput value={v.invoice_no} onChange={(e) => f.set('invoice_no', e.target.value)} placeholder="Optional" />
               </Field>
               <Field label="Customer GSTIN">
-                <TextInput value={v.gstin} onChange={(e) => f.set('gstin', e.target.value.toUpperCase())} placeholder="Optional" className="num uppercase" maxLength={15} />
+                <TextInput value={v.gstin} onChange={(e) => f.set('gstin', e.target.value.toUpperCase())} placeholder="Optional" className="num" maxLength={15} />
               </Field>
             </FormGrid>
             <p className="mt-2 px-1 text-[0.8125rem] text-label-2">The GST sales register gets a line for this sale by itself, and keeps it up to date.</p>

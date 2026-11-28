@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Check, ListTodo } from 'lucide-react'
 import { Page } from '@/components/Layout'
-import { Sheet } from '@/components/Sheet'
+import { Sheet, useIsDesktop } from '@/components/Sheet'
+import { DataTable, ExcelButton, FilterSelect, Panel, QuickAdd, downloadSheet, muted, useDeleteRow } from '@/components/desk'
 import { AddButton, DeleteButton, Editor, ExportButton, FormError, Toolbar, downloadCsv, matches, useToday } from '@/components/common'
-import { Badge, Button, DateInput, Empty, Field, FormGrid, Group, Loading, Row, SearchField, Segmented, Stat, StatGrid, TextArea, TextInput, cx, useToast } from '@/components/ui'
+import { Badge, Button, DateInput, Empty, Field, FormGrid, Group, Loading, Row, SearchField, Segmented, Stat, StatGrid, TextArea, TextInput, cx, useInlineForm, useToast } from '@/components/ui'
 import { put } from '@/lib/api'
 import { useList, useNames } from '@/lib/data'
 import { date } from '@/lib/format'
@@ -33,8 +34,60 @@ export default function Todos() {
     [all, filter, q],
   )
 
-  const exportCsv = () =>
-    downloadCsv('to-do.csv', ['Task', 'Assigned to', 'Priority', 'Due', 'Status', 'Completed on', 'Notes'], shown.map((t) => [t.title, t.assignee, t.priority, t.due, t.done ? 'Done' : 'To do', t.done_on, t.notes]))
+  const header = ['Task', 'Assigned to', 'Priority', 'Due', 'Status', 'Completed on', 'Notes']
+  const rows = () => shown.map((t) => [t.title, t.assignee, t.priority, t.due, t.done ? 'Done' : 'To do', t.done_on, t.notes])
+  const exportCsv = () => downloadCsv('to-do.csv', header, rows())
+  const desktop = useIsDesktop()
+  const del = useDeleteRow('todos', 'task')
+
+  if (desktop) {
+    return (
+      <Page title="Team to-do list" subtitle="Shared tasks for the whole team. Assign a task, set a priority and a due date, tick it off when done." wide>
+        <StatGrid className="lg:grid-cols-3">
+          <Stat label="To do" value={all.filter((t) => !t.done).length} onClick={() => setFilter('open')} />
+          <Stat label="Completed" value={all.filter((t) => t.done).length} tone="green" onClick={() => setFilter('done')} />
+          <Stat label="Overdue" value={all.filter(overdue).length} tone={all.some(overdue) ? 'red' : undefined} />
+        </StatGrid>
+        <QuickAdd title="Add a task" submitLabel="Add task">
+          {(done) => <TodoForm todo={null} open onDone={done} />}
+        </QuickAdd>
+        <Panel
+          title="Tasks"
+          toolbar={
+            <>
+              <div className="w-64"><SearchField value={q} onChange={setQ} placeholder="Search task / person…" /></div>
+              <FilterSelect label="Which tasks" value={filter} onChange={(x) => setFilter(x as Filter)}>
+                <option value="open">To do</option>
+                <option value="done">Completed</option>
+                <option value="all">All tasks</option>
+              </FilterSelect>
+              <ExcelButton onClick={() => downloadSheet('To-do', header, rows())} />
+            </>
+          }
+        >
+          {isLoading ? <Loading /> : (
+            <DataTable
+              rows={shown}
+              empty={<Empty icon={<ListTodo className="size-7" />} title={all.length ? (filter === 'open' ? 'All done' : 'Nothing here') : 'No tasks yet'} body={all.length ? undefined : 'Add follow-ups, reorders and reminders for the team above.'} />}
+              rowClass={(t) => (t.done ? 'text-label-2' : undefined)}
+              cols={[
+                { label: 'Done', cell: (t) => <DoneToggle todo={t} />, className: 'w-12 py-1.5' },
+                { label: 'Task', cell: (t) => <span className={cx('font-medium', t.done && 'line-through')}>{t.title}</span>, className: 'min-w-[14rem]' },
+                { label: 'Assigned to', cell: (t) => muted(t.assignee), className: 'whitespace-nowrap' },
+                { label: 'Priority', cell: (t) => <Badge tone={TONE[t.priority]}>{t.priority}</Badge> },
+                { label: 'Due', cell: (t) => (overdue(t) ? <span className="font-semibold text-red">{t.due} · overdue</span> : muted(t.due)), className: 'num whitespace-nowrap' },
+                { label: 'Completed', cell: (t) => muted(t.done ? (t.done_on ?? 'Yes') : ''), className: 'num whitespace-nowrap' },
+                { label: 'Notes', cell: (t) => muted(t.notes), className: 'min-w-[12rem]' },
+              ]}
+              onEdit={setEditing}
+              onDelete={(t) => del.run(t.id, `“${t.title}”`, 'It is removed for everyone.')}
+            />
+          )}
+        </Panel>
+        <Editor item={editing} render={(t, open) => <TodoForm todo={t} open={open} onDone={() => setEditing(null)} />} />
+      </Page>
+    )
+  }
 
   return (
     <Page
@@ -129,12 +182,13 @@ function TodoForm({ todo, open, onDone }: { todo: Todo | null; open: boolean; on
     [names, all],
   )
   const done = v.done === '1'
+  const inline = useInlineForm()
   return (
     <Sheet open={open} onClose={onDone} title={todo ? 'Edit task' : 'New task'} onSubmit={() => f.save()} busy={f.busy}>
       <div className="space-y-5 pt-1">
         <FormError error={f.error} />
         <Field label="Task" required>
-          <TextInput value={v.title} onChange={(e) => f.set('title', e.target.value)} placeholder="What needs doing?" autoFocus={!todo} />
+          <TextInput value={v.title} onChange={(e) => f.set('title', e.target.value)} placeholder="What needs doing?" autoFocus={!todo && !inline} />
         </Field>
         <Segmented value={v.priority} onChange={(x) => f.set('priority', x)} options={[{ value: 'High', label: 'High' }, { value: 'Medium', label: 'Medium' }, { value: 'Low', label: 'Low' }]} />
         <FormGrid>

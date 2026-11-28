@@ -118,7 +118,7 @@ await admin.waitForTimeout(800)
 await admin.screenshot({ path: `${OUT}/admin-analytics.png`, fullPage: true })
 check('Analytics shows visitors', (await admin.locator('text=Visitors').count()) > 0)
 
-for (const p of ['/', '/sales', '/stock', '/money', '/expenses', '/amazon', '/samples', '/gst', '/receivables', '/activity', '/settings', '/website/photos']) {
+for (const p of ['/', '/sales', '/stock', '/money', '/expenses', '/amazon', '/samples', '/gst', '/gst/purchases', '/gst/sales', '/receivables', '/todos', '/activity', '/settings', '/website/photos']) {
   await admin.goto(ADMIN + p)
   await admin.waitForTimeout(900)
   const broken = await admin.locator('text=This screen hit a problem').count()

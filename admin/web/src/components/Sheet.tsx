@@ -1,6 +1,6 @@
-import { useEffect, useRef, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
-import { spring } from './ui'
+import { Button, InlineFormCtx, spring, type InlineForm } from './ui'
 
 const mq = typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)') : null
 export function useIsDesktop() {
@@ -32,7 +32,29 @@ interface SheetProps {
 }
 
 export function Sheet(props: SheetProps) {
+  const inline = useContext(InlineFormCtx)
+  if (inline) return <InlinePanel {...props} inline={inline} />
   return <AnimatePresence>{props.open && <SheetBody {...props} />}</AnimatePresence>
+}
+
+/** The same form, always open on the page as an "Add …" panel. */
+function InlinePanel({ children, onSubmit, busy, inline }: SheetProps & { inline: InlineForm }) {
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!busy) onSubmit?.()
+  }
+  return (
+    <section className="mb-6 rounded-2xl bg-surface p-5 shadow-card">
+      <h2 className="mb-3 text-[1.0625rem] font-semibold text-accent">{inline.title}</h2>
+      <form onSubmit={submit} noValidate>
+        {children}
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <Button type="submit" disabled={busy}>{busy ? 'Saving…' : inline.submitLabel}</Button>
+          {inline.note && <p className="max-w-4xl text-[0.8125rem] leading-snug text-label-2">{inline.note}</p>}
+        </div>
+      </form>
+    </section>
+  )
 }
 
 function SheetBody({ onClose, title, children, onSubmit, submitLabel = 'Save', busy, footer, wide }: SheetProps) {
